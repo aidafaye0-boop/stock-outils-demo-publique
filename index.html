@@ -22,6 +22,7 @@
   --red-btn: #b8322f;
   --out-btn: #1f66c2;
   --yellow: #fab219;
+  --orange: #f08a00;   /* v1.27.0 : sous le seuil */
   --green: #0ca30c;
   --green-btn: #1f7a1f;
   --grey: #8a8a86;
@@ -129,7 +130,7 @@ td { padding: 10px 14px; border-top: 1px solid #e8ebef; white-space: nowrap; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tr.r td { background: #fcf1f1; } tr.y td { background: #fffaee; }
 .pill { display: inline-block; padding: 3px 11px; border-radius: 12px; font-size: 13px; font-weight: 600; color: #fff; }
-.pill.r { background: var(--red); } .pill.y { background: var(--yellow); color: #17202c; } .pill.g { background: var(--green); } .pill.n { background: var(--grey); }
+.pill.r { background: var(--red); } .pill.y { background: var(--orange); color: #17202c; } .pill.g { background: var(--green); } .pill.n { background: var(--grey); }
 .qplus { color: var(--green-btn); font-weight: 600; } .qmin { color: var(--red-btn); font-weight: 600; }
 
 .qty { width: 90px; height: 42px; padding: 0 10px; font: inherit; font-size: 20px; text-align: center; border: 1px solid #c9cfd8; border-radius: 10px; background: #fff; color: var(--ink); box-shadow: inset 0 1px 2px rgba(23,32,44,.05); }
@@ -208,7 +209,6 @@ svg text { font-family: var(--font-body); }
 
 <script>
 (function () {
-  var NEAR = 1.5;
   var MACHINES = ["Fraiseuse 1", "Fraiseuse 2", "Tour 1", "Tour 2"];
   var INITIAL_TOOLS = [
     ["0101", 8, "Fraise 2 tailles Ø6"], ["0102", 3, "Fraise 2 tailles Ø8"], ["0103", 12, "Fraise torique Ø10"], ["0104", 7, "Foret carbure Ø5"],
@@ -356,13 +356,14 @@ svg text { font-family: var(--font-body); }
   function tool(ref) { for (var i = 0; i < S.tools.length; i++) { if (S.tools[i].ref === ref) { return S.tools[i]; } } return null; }
   function status(t) {
     if (t.seuil <= 0) { return { k: "n", ic: "–", txt: "Pas de seuil" }; }
-    if (t.stock < t.seuil) { return { k: "r", ic: "▼", txt: "Sous le seuil" }; }
-    if (t.stock <= t.seuil * NEAR) { return { k: "y", ic: "▲", txt: "Proche du seuil" }; }
+    // 3 couleurs (v1.27.0) : rouge = rupture (stock 0), orange = sous le seuil d'alerte, vert = OK
+    if (t.stock <= 0) { return { k: "r", ic: "✕", txt: "Rupture" }; }
+    if (t.stock < t.seuil) { return { k: "y", ic: "▼", txt: "Sous le seuil" }; }
     return { k: "g", ic: "✓", txt: "OK" };
   }
   // Un outil revenu au-dessus de son seuil n'a plus de suivi de commande (comme rmeca_clean_statuts du module)
   function cleanStatus() {
-    Object.keys(S.status).forEach(function (ref) { var t = tool(ref); if (!t || t.seuil <= 0 || t.stock > t.seuil * 1.5) { delete S.status[ref]; } });
+    Object.keys(S.status).forEach(function (ref) { var t = tool(ref); if (!t || t.seuil <= 0 || t.stock >= t.seuil) { delete S.status[ref]; } });
     syncRup();
   }
   // Ouvre une période quand un outil passe sous son seuil, la ferme quand il remonte ; moins de 10 min = correction, supprimée
@@ -427,7 +428,7 @@ svg text { font-family: var(--font-body); }
     S.moves.forEach(function (m) {
       if (m.t.slice(0, 10) === today) { if (m.qty < 0) { out -= m.qty; } else { inn += m.qty; } }
     });
-    var under = S.tools.filter(function (t) { return status(t).k === "r"; }).length;
+    var under = S.tools.filter(function (t) { var k = status(t).k; return k === "r" || k === "y"; }).length;
     var restock = sorted().filter(function (t) { var k = status(t).k; return k === "r" || k === "y"; });
     // Répartition des outils par état et ruptures en cours (mêmes chiffres que les widgets de l'outil)
     var cnt = { r: 0, y: 0, g: 0, n: 0 };
@@ -455,10 +456,10 @@ svg text { font-family: var(--font-body); }
           '<a class="tile" href="#seuils" style="text-decoration:none;color:inherit"><b>' + (under ? '<span style="color:var(--red)">▼</span> ' : '<span style="color:var(--green)">✓</span> ') + under + '</b><span>sous le seuil</span></a>' +
         '</div></div></div>' +
         '<div class="box"><div class="hd">Outils à réapprovisionner (' + restock.length + ')</div><div class="bd"><ul class="restock">' +
-          (restock.length ? restock.map(function (t) { var s = status(t), st = S.status[t.ref]; return '<li><span>' + esc(t.ref) + ' <span class="muted">' + esc(t.label) + '</span>' + (st ? '<br><b style="font-size:13px">' + esc(st.statut) + '</b>' : '') + '</span><span><span class="pill ' + s.k + '">' + s.ic + ' ' + t.stock + ' / ' + t.seuil + '</span></span></li>'; }).join("") : '<li class="muted">Aucun outil sous ou proche du seuil.</li>') +
+          (restock.length ? restock.map(function (t) { var s = status(t), st = S.status[t.ref]; return '<li><span>' + esc(t.ref) + ' <span class="muted">' + esc(t.label) + '</span>' + (st ? '<br><b style="font-size:13px">' + esc(st.statut) + '</b>' : '') + '</span><span><span class="pill ' + s.k + '">' + s.ic + ' ' + t.stock + ' / ' + t.seuil + '</span></span></li>'; }).join("") : '<li class="muted">Aucun outil sous le seuil.</li>') +
         '</ul></div></div>' +
         '<div class="box"><div class="hd">Répartition des outils</div><div class="bd"><a href="#seuils" style="text-decoration:none;color:inherit;display:flex;align-items:center;gap:18px;flex-wrap:wrap">' + donut(cnt, S.tools.length) +
-          '<div class="donutleg"><span><span class="pill r">▼ ' + cnt.r + '</span> Sous le seuil</span><span><span class="pill y">▲ ' + cnt.y + '</span> Proche du seuil</span><span><span class="pill g">✓ ' + cnt.g + '</span> OK</span><span><span class="pill n">– ' + cnt.n + '</span> Pas de seuil</span></div></a></div></div>' +
+          '<div class="donutleg"><span><span class="pill r">✕ ' + cnt.r + '</span> Rupture</span><span><span class="pill y">▼ ' + cnt.y + '</span> Sous le seuil</span><span><span class="pill g">✓ ' + cnt.g + '</span> OK</span><span><span class="pill n">– ' + cnt.n + '</span> Pas de seuil</span></div></a></div></div>' +
         '<div class="box"><div class="hd">Date et heure</div><div class="bd" style="text-align:center;padding:14px 8px"><div id="clockh" style="font-size:44px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums">' + clockTxt().h + '</div><div id="clockd" style="font-size:16px;color:var(--muted);margin-top:4px">' + clockTxt().d + '</div></div></div>' +
         '<div class="box"><div class="hd">Ruptures en cours</div><div class="bd"><a href="#ruptures" class="tiles" style="text-decoration:none;color:inherit">' +
           '<div class="tile"><b>' + (open.length ? '<span style="color:var(--red)">▼</span> ' : '<span style="color:var(--green)">✓</span> ') + open.length + '</b><span>outil(s) sous le seuil maintenant</span></div>' +
@@ -474,13 +475,13 @@ svg text { font-family: var(--font-body); }
     var nos = 0, tr = {}, budget = 0, np = 0;
     al.forEach(function (t) {
       var st = S.status[t.ref];
-      if (st) { tr[st.statut] = (tr[st.statut] || 0) + 1; } else if (status(t).k === "r") { nos++; }
+      if (st) { tr[st.statut] = (tr[st.statut] || 0) + 1; } else { nos++; }
       var q = Math.max(0, t.seuil - t.stock); if (q > 0) { if (t.price > 0) { budget += q * t.price; } else { np++; } }
     });
     var tile = function (n, label, color, key) { return '<a href="#seuils" data-sfgo="' + esc(key) + '" title="Voir ces outils dans le tableau des seuils" style="text-decoration:none;color:inherit"><div class="tile" style="height:100%;box-sizing:border-box"><b style="color:' + color + '">' + n + '</b><span>' + label + '</span></div></a>'; };
     return '<div class="tiles">' + tile(nos, '▼ sous le seuil, <strong>sans suivi</strong>', nos ? "var(--red)" : "var(--green)", "__none") +
       STATUTS.map(function (n) { return tile(tr[n] || 0, esc(n), "inherit", n); }).join("") + '</div>' +
-      '<div class="tile" style="margin-top:8px;background:#e8f0fb" title="Quantité à commander x prix unitaire, pour les outils sous ou proches du seuil"><b style="font-size:24px">' + fmtEur(budget) + '</b><span>budget de réapprovisionnement estimé' + (np ? ' · ' + np + ' outil(s) sans prix non comptés' : '') + '</span></div>';
+      '<div class="tile" style="margin-top:8px;background:#e8f0fb" title="Quantité à commander x prix unitaire, pour les outils sous le seuil"><b style="font-size:24px">' + fmtEur(budget) + '</b><span>budget de réapprovisionnement estimé' + (np ? ' · ' + np + ' outil(s) sans prix non comptés' : '') + '</span></div>';
   }
   document.addEventListener("click", function (e) {   // tuile du widget : ouvre le tableau des seuils déjà filtré sur ces outils
     var a = e.target.closest ? e.target.closest("[data-sfgo]") : null; if (!a) { return; }
@@ -490,7 +491,7 @@ svg text { font-family: var(--font-body); }
 
   function donut(counts, total) {
     var R = 58, C = 2 * Math.PI * R, off = 0, segs = "";
-    var parts = [["r", "var(--red)"], ["y", "var(--yellow)"], ["g", "var(--green)"], ["n", "var(--grey)"]];
+    var parts = [["r", "var(--red)"], ["y", "var(--orange)"], ["g", "var(--green)"], ["n", "var(--grey)"]];
     parts.forEach(function (p) {
       var n = counts[p[0]]; if (!n) { return; }
       var len = n / total * C, gap = total > n ? 2 : 0;
@@ -501,7 +502,7 @@ svg text { font-family: var(--font-body); }
       '<text x="80" y="82" text-anchor="middle" font-size="30" font-weight="700" fill="#17202c">' + total + '</text><text x="80" y="102" text-anchor="middle" font-size="12" fill="#5d6877">outils</text></svg>';
   }
 
-  // À commander en priorité : deux listes (sous le seuil / proches), les plus urgentes d'abord (stock bas par rapport au seuil, puis rupture la plus ancienne).
+  // À commander en priorité : rupture + sous le seuil, une seule liste, les plus urgentes d'abord (stock bas par rapport au seuil, puis rupture la plus ancienne).
   // Une ligne par outil ; chaque barre est à l'échelle de son propre outil. 15 lignes visibles, 30 en dépliant ; le reste est dans le tableau détaillé.
   var prioTab = null;
   function usage30() {   // pièces sorties sur 30 jours par outil (inventaires ignorés, sorties annulées retranchées)
@@ -518,17 +519,15 @@ svg text { font-family: var(--font-body); }
   function prioCard(list) {
     var P = { r: [], y: [] }, U = usage30(), nOrd = { r: 0, y: 0 };
     list.forEach(function (t) { var k = status(t).k; if (k === "r" || k === "y") { P[k].push(t); } });
-    ["r", "y"].forEach(function (k) {
-      P[k].sort(function (a, b) {
+    var cmp = function (a, b) {
         var ra = a.stock / Math.max(1, a.seuil), rb = b.stock / Math.max(1, b.seuil), oa = openSince(a.ref), ob = openSince(b.ref);
         // 1) pas déjà commandé, 2) stock le plus bas par rapport au seuil, 3) le plus utilisé sur 30 jours, 4) rupture la plus ancienne
         return (isOrdered(a.ref) ? 1 : 0) - (isOrdered(b.ref) ? 1 : 0) || ra - rb || (U[b.ref] || 0) - (U[a.ref] || 0) || (oa ? new Date(oa.start).getTime() : Infinity) - (ob ? new Date(ob.start).getTime() : Infinity) || (a.ref < b.ref ? -1 : 1);
-      });
-    });
-    var tab = prioTab || (P.r.length ? "r" : "y"), col = { r: "var(--red)", y: "var(--yellow)" };
+    };
+    P.r.sort(cmp); P.y.sort(cmp);
     // Outils sous le seuil, TOUS, dans l'ordre de priorité ci-dessus (v1.18.0) : 20 par page (v1.19.0 ; avant : 15 visibles et « Afficher les N autres »).
     // Avant : « les 15 plus tendus » triés par écart en pièces seulement (beaucoup d'ex aequo, classés par référence).
-    var T = P.r, NF = 20;
+    var T = P.r.concat(P.y).sort(cmp), NF = 20;   // v1.27.0 : rupture + sous le seuil
     var pkey = function (t) { var o = openSince(t.ref); return (isOrdered(t.ref) ? 1 : 0) + "|" + (t.stock / Math.max(1, t.seuil)).toFixed(4) + "|" + (U[t.ref] || 0) + "|" + (o ? o.start : ""); };
     var ties = T.length > NF ? T.filter(function (t) { return pkey(t) === pkey(T[NF - 1]); }).length : 0;
     var histo = '<div style="margin:0 0 16px"><b>' + (T.length ? T.length + " outil" + (T.length > 1 ? "s" : "") + " sous le seuil — les plus urgents d&#39;abord" : "Outils sous le seuil") + '</b><p class="muted" style="margin:2px 0 8px;font-size:13px">Ordre : pas encore commandés d&#39;abord, puis le stock le plus bas par rapport au seuil, puis les plus utilisés sur 30 jours, puis la rupture la plus ancienne. Barre = part du stock de sécurité qui manque.</p>' +
@@ -539,15 +538,15 @@ svg text { font-family: var(--font-body); }
         return '<a href="#seuils" class="tl-item" title="' + esc(t.ref + " " + t.label + " — stock " + t.stock + " / seuil " + t.seuil + " : il manque " + gap + (meta.length ? " · " + meta.join(" · ") : "") + (st ? " · suivi : " + st : "")) + '" style="display:flex;align-items:center;gap:8px;margin:3px 0;text-decoration:none;color:inherit">' +
           '<span class="muted" style="flex:0 0 2.4em;text-align:right">' + (i + 1) + '</span>' +
           '<span style="flex:0 0 38%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>' + esc(t.ref) + '</b> <span class="muted">' + esc(t.label) + '</span></span>' +
-          '<span style="flex:1 1 auto;height:14px;background:rgba(138,138,134,.15);border-radius:3px;overflow:hidden"><i style="display:block;height:100%;width:' + (Math.min(1, gap / Math.max(1, t.seuil)) * 100).toFixed(1) + '%;background:var(--red)"></i></span>' +
-          '<span style="flex:0 0 auto;min-width:92px;text-align:right;font-size:13px"><b style="color:var(--red)">−' + gap + '</b> <span class="muted">(' + t.stock + ' / ' + t.seuil + ')</span>' +
+          '<span style="flex:1 1 auto;height:14px;background:rgba(138,138,134,.15);border-radius:3px;overflow:hidden"><i style="display:block;height:100%;width:' + (Math.min(1, gap / Math.max(1, t.seuil)) * 100).toFixed(1) + '%;background:' + (t.stock <= 0 ? "var(--red)" : "var(--orange)") + '"></i></span>' +
+          '<span style="flex:0 0 auto;min-width:92px;text-align:right;font-size:13px"><b style="color:' + (t.stock <= 0 ? "var(--red)" : "#b86400") + '">−' + gap + '</b> <span class="muted">(' + t.stock + ' / ' + t.seuil + ')</span>' +
           (meta.length || st ? '<br><span class="muted" style="font-size:12px">' + esc(meta.join(" · ")) + '</span>' + (st ? ' <b style="color:#1a4f8f">' + esc(st) + '</b>' : '') : '') + '</span></a>';
       }).join("") + '</div>' : '<p class="muted">Aucun outil sous son stock de sécurité.</p>') +
       (ties > 1 ? '<p class="muted" style="margin:6px 0 0;font-size:13px">ⓘ ' + ties + ' outils sont à égalité (même stock par rapport au seuil, même consommation, même début de rupture) : ils sont affichés par référence. Le classement se précisera avec les sorties enregistrées.</p>' : '') +
       '</div>';
     var h = '<div class="box"><div class="hd">À commander en priorité</div><div class="bd">' +
       '<p style="margin:0 0 8px"><button type="button" class="btn-undo" id="tobuycsv">⬇ Liste à commander (CSV)</button></p>' + histo +
-      '<p style="margin:0"><b style="color:var(--red)">' + P.r.length + '</b> ▼ sous le seuil · <b style="color:#b87f00">' + P.y.length + '</b> ▲ proches du seuil · <span class="muted">détail dans le tableau plus bas</span></p></div></div>';
+      '<p style="margin:0"><b style="color:var(--red)">' + P.r.length + '</b> ✕ en rupture (stock 0) · <b style="color:#b86400">' + P.y.length + '</b> ▼ sous le seuil · <span class="muted">détail dans le tableau plus bas</span></p></div></div>';
     return h;
   }
   function famBars(list) {
@@ -557,12 +556,12 @@ svg text { font-family: var(--font-body); }
     var tot = function (f) { return fb[f].r + fb[f].y + fb[f].g + fb[f].n; };
     names.sort(function (a, b) { return fb[b].r - fb[a].r || tot(b) - tot(a); });
     var mx = 1; names.forEach(function (f) { mx = Math.max(mx, tot(f)); });
-    var col = { r: "var(--red)", y: "var(--yellow)", g: "var(--green)", n: "var(--grey)" };
+    var col = { r: "var(--red)", y: "var(--orange)", g: "var(--green)", n: "var(--grey)" };
     return '<div class="box" style="margin:16px 0"><div class="hd">État des outils par famille <span class="muted">(cliquez une famille pour voir ses outils)</span></div><div class="bd">' + names.map(function (f) {
       var n = tot(f);
       return '<div class="famrow" data-f="' + (f === "(sans famille)" ? "" : esc(f.toLowerCase())) + '" title="Voir ces outils dans le tableau détaillé" style="display:grid;grid-template-columns:130px 1fr 150px;gap:10px;align-items:center;padding:4px 6px"><b>' + esc(f) + '</b><div style="width:' + Math.round(n / mx * 100) + '%;min-width:30px;display:flex;height:20px;border-radius:5px;overflow:hidden;background:#eceef2">' +
         ["r", "y", "g", "n"].map(function (k) { return fb[f][k] ? '<div title="' + fb[f][k] + ' outil(s)" style="width:' + (fb[f][k] / n * 100) + '%;background:' + col[k] + '"></div>' : ""; }).join("") +
-        '</div><span class="muted">' + n + ' outil(s)' + (fb[f].r ? ' · <b style="color:var(--red)">' + fb[f].r + ' ▼</b>' : '') + '</span></div>';
+        '</div><span class="muted">' + n + ' outil(s)' + (fb[f].r ? ' · <b style="color:var(--red)">' + fb[f].r + ' ✕</b>' : '') + (fb[f].y ? ' · <b style="color:#b86400">' + fb[f].y + ' ▼</b>' : '') + '</span></div>';
     }).join("") + '</div></div>';
   }
 
@@ -572,8 +571,8 @@ svg text { font-family: var(--font-body); }
     var h = '<h1>Tableau des seuils</h1><div class="charts">' +
       '<div class="box"><div class="hd">Répartition des outils</div><div class="bd">' + donut(counts, list.length) +
         '<div class="donutleg">' +
-          '<span><span class="pill r">▼ ' + counts.r + '</span> Sous le seuil</span>' +
-          '<span><span class="pill y">▲ ' + counts.y + '</span> Proche du seuil</span>' +
+          '<span><span class="pill r">✕ ' + counts.r + '</span> Rupture</span>' +
+          '<span><span class="pill y">▼ ' + counts.y + '</span> Sous le seuil</span>' +
           '<span><span class="pill g">✓ ' + counts.g + '</span> OK</span>' +
           '<span><span class="pill n">– ' + counts.n + '</span> Pas de seuil</span>' +
         '</div></div></div>' +
@@ -582,27 +581,27 @@ svg text { font-family: var(--font-body); }
     var tracked = {}, nostatus = 0;
     list.forEach(function (t) {
       var k = status(t).k;
-      if (k === "r" || k === "y") { var st = S.status[t.ref]; if (st) { tracked[st.statut] = (tracked[st.statut] || 0) + 1; } else if (k === "r") { nostatus++; } }
+      if (k === "r" || k === "y") { var st = S.status[t.ref]; if (st) { tracked[st.statut] = (tracked[st.statut] || 0) + 1; } else { nostatus++; } }
     });
     var budget = 0, noprice = 0;
     list.forEach(function (t) { var k = status(t).k; if (k === "r" || k === "y") { var q = Math.max(0, t.seuil - t.stock); if (q > 0) { if (t.price > 0) { budget += q * t.price; } else { noprice++; } } } });
     if (counts.r + counts.y > 0) {
       h += '<h2>Suivi du réapprovisionnement</h2><div class="tiles">' +
-        '<div class="tile" title="Quantité à commander x prix unitaire, pour les outils sous ou proches du seuil"><b>' + fmtEur(budget) + '</b><span>budget de réapprovisionnement estimé' + (noprice ? '<br>' + noprice + ' outil(s) sans prix non comptés' : '') + '</span></div>' +
+        '<div class="tile" title="Quantité à commander x prix unitaire, pour les outils sous le seuil"><b>' + fmtEur(budget) + '</b><span>budget de réapprovisionnement estimé' + (noprice ? '<br>' + noprice + ' outil(s) sans prix non comptés' : '') + '</span></div>' +
         '<div class="tile clk' + (sf.suivi === "__none" ? " on" : "") + '" data-sfsuivi="__none" title="Cliquer pour filtrer la liste détaillée"><b style="color:var(--red)">' + nostatus + '</b><span>▼ sous le seuil, <strong>sans suivi</strong></span></div>' +
         STATUTS.map(function (n) { return '<div class="tile clk' + (sf.suivi === n ? " on" : "") + '" data-sfsuivi="' + esc(n) + '" title="Cliquer pour filtrer la liste détaillée"><b>' + (tracked[n] || 0) + '</b><span>' + esc(n) + '</span></div>'; }).join("") + '</div>';
     }
     function suiviCell(t, k) {
       if (k !== "r" && k !== "y") { return ""; }
       var st = S.status[t.ref];
-      return '<select data-st="' + esc(t.ref) + '" aria-label="Suivi de ' + esc(t.ref) + '" style="min-width:0;width:178px;height:34px;font-size:14px"><option value="">' + (k === "r" ? "— sans suivi —" : "— pas encore —") + '</option>' +
+      return '<select data-st="' + esc(t.ref) + '" aria-label="Suivi de ' + esc(t.ref) + '" style="min-width:0;width:178px;height:34px;font-size:14px"><option value="">' + "— sans suivi —" + '</option>' +
         STATUTS.map(function (n) { return '<option' + (st && st.statut === n ? " selected" : "") + '>' + esc(n) + '</option>'; }).join("") + '</select> ' +
         '<input type="text" data-note="' + esc(t.ref) + '" maxlength="255" placeholder="Note (fournisseur, date…)" value="' + esc(st ? st.note : "") + '" style="width:130px;height:34px;font:inherit;font-size:14px;padding:0 8px;border:1px solid #c9cfd8;border-radius:8px">' +
         (st ? '<div class="muted" style="font-size:12.5px">mis à jour le ' + fmtDate(st.t) + '</div>' : "");
     }
     h += '<div class="box"><div class="hd" id="sfdetail">Détail</div>' + seuilControls() + '<div class="tablewrap"><table><thead><tr><th>État</th><th>Référence</th><th>Désignation</th><th>Famille</th><th>Emplacement</th><th class="num">Stock</th><th class="num">Seuil mini</th><th class="num">À commander</th><th class="num">Prix unit.</th><th class="num">Coût à commander</th><th>Sous le seuil depuis</th><th>Suivi du réapprovisionnement</th></tr></thead><tbody>' +
       (function () { var lastk = ""; return list.map(function (t) { var s = status(t), cmd = Math.max(t.seuil - t.stock, 0) || ""; var g = ""; if (s.k !== lastk) { lastk = s.k; g = '<tr class="grp" data-g="' + s.k + '"><td colspan="12"><span class="arr">▼</span> ' + s.ic + ' ' + s.txt + ' <span class="muted">(' + counts[s.k] + ')</span> <span class="muted" style="font-weight:400;font-size:13px">— cliquer pour réduire ou déplier</span></td></tr>'; } return g + '<tr class="' + s.k + ' rmrow" data-state="' + s.k + '" data-suivi="' + esc((S.status[t.ref] || {}).statut || "") + '" data-fam="' + esc((t.famille || "").toLowerCase()) + '" data-txt="' + esc((t.ref + " " + t.label + " " + (t.famille || "") + " " + (t.emplacement || "")).toLowerCase()) + '"><td><span class="pill ' + s.k + '">' + s.ic + ' ' + s.txt + '</span></td><td>' + esc(t.ref) + ' <a href="#etiquettes" class="etqone" data-ref="' + esc(t.ref) + '" title="Imprimer le code-barres de cet outil" style="text-decoration:none">🖨</a></td><td>' + esc(t.label) + '</td><td>' + (t.famille ? esc(t.famille) : '<span class="muted">—</span>') + '</td><td>' + (t.emplacement ? esc(t.emplacement) : '<span class="muted">—</span>') + '</td><td class="num"><b>' + t.stock + '</b></td><td class="num">' + t.seuil + '</td><td class="num"><b>' + cmd + '</b></td><td class="num">' + (t.price > 0 ? fmtEur(t.price) : '<span class="muted">—</span>') + '</td><td class="num"><b>' + (cmd && t.price > 0 ? fmtEur(cmd * t.price) : "") + '</b></td><td>' + (function () { var o = s.k === "r" ? openSince(t.ref) : null; return o ? '<b>' + fmtDur(Date.now() - new Date(o.start).getTime()) + '</b><div class="muted" style="font-size:12.5px">depuis le ' + fmtDate(o.start).slice(0, 10) + '</div>' : ""; })() + '</td><td>' + suiviCell(t, s.k) + '</td></tr>'; }).join(""); })() +
-      '</tbody></table></div></div><p class="muted" style="font-size:13.5px">Rouge : stock sous le seuil mini. Jaune : jusqu\'à 50 % au-dessus du seuil. « À commander » = seuil mini − stock (ce qu\'il faut pour revenir au seuil).</p>';
+      '</tbody></table></div></div><p class="muted" style="font-size:13.5px">Rouge : rupture (stock à 0). Orange : stock sous le seuil d\'alerte (seuil mini). Vert : stock au seuil ou au-dessus. « À commander » = seuil mini − stock (ce qu\'il faut pour revenir au seuil).</p>';
     return h;
   }
 
@@ -744,8 +743,8 @@ svg text { font-family: var(--font-body); }
     if (!seuilPg && rows.length) { seuilPg = rmPager(lines, rows[0].closest(".tablewrap"), { per: 20, unit: "lignes", key: "seuils" }); seuilFirst = true; }
     rows.forEach(function (r) {
       var st = r.getAttribute("data-state"), sv = r.getAttribute("data-suivi");
-      var ok = (!t || r.getAttribute("data-txt").indexOf(t) >= 0) && (!sf.fam || r.getAttribute("data-fam") === sf.fam) && (!sf.low || st === "r")
-        && (!sf.suivi || (sf.suivi === "__none" ? (st === "r" && !sv) : sv === sf.suivi)) && (active || !sf.fold[st]);
+      var ok = (!t || r.getAttribute("data-txt").indexOf(t) >= 0) && (!sf.fam || r.getAttribute("data-fam") === sf.fam) && (!sf.low || st === "r" || st === "y")
+        && (!sf.suivi || (sf.suivi === "__none" ? ((st === "r" || st === "y") && !sv) : sv === sf.suivi)) && (active || !sf.fold[st]);
       r.rmOk = ok; if (ok) { n++; }
     });
     document.querySelectorAll("tr.grp").forEach(function (g) { g.classList.toggle("fold", !!sf.fold[g.getAttribute("data-g")]); });
@@ -980,7 +979,7 @@ svg text { font-family: var(--font-body); }
         '<div><span class="muted" style="display:block;font-size:13px">E-mail</span>' + (f.email ? '<a href="mailto:' + esc(f.email) + '">' + esc(f.email) + '</a>' : '<span class="muted">—</span>') + '</div>' +
         '<div><span class="muted" style="display:block;font-size:13px">Délai de livraison habituel</span>' + (f.delai !== "" && f.delai !== null ? f.delai + ' jour(s)' : '<span class="muted">—</span>') + '</div>' +
         (f.commentaire ? '<div style="grid-column:1/-1"><span class="muted" style="display:block;font-size:13px">Commentaire</span>' + esc(f.commentaire) + '</div>' : '') + '</div>';
-      h += '<div class="row" style="justify-content:flex-start;margin:14px 0">' + tile(st.n, "outil(s) fourni(s)") + tile(st.r, "sous le seuil", "var(--red)") + tile(st.y, "proche(s) du seuil", "#b07d00") + tile(st.pieces, "pièce(s) à commander") +
+      h += '<div class="row" style="justify-content:flex-start;margin:14px 0">' + tile(st.n, "outil(s) fourni(s)") + tile(st.r, "en rupture (stock 0)", "var(--red)") + tile(st.y, "sous le seuil", "#b86400") + tile(st.pieces, "pièce(s) à commander") +
         tile(fmtEur(st.budget), "budget estimé" + (st.noprice ? '<br><span class="muted" style="font-size:12px">' + st.noprice + ' outil(s) sans prix non comptés</span>' : "")) + '</div>';
       if (f.actif) {
         var fams = {}; S.tools.forEach(function (t) { if (t.famille) { fams[t.famille.toLowerCase()] = t.famille; } });
@@ -994,7 +993,7 @@ svg text { font-family: var(--font-body); }
       if (!list.length) { h += '<p class="muted">Aucun outil rattaché pour l\'instant.' + (f.actif ? ' Utilisez le formulaire ci-dessus.' : '') + '</p>'; }
       else {
         h += '<div class="box"><div class="tablewrap"><table><thead><tr><th>État</th><th>Référence</th><th>Désignation</th><th>Famille</th><th class="num">Stock</th><th class="num">Seuil mini</th><th class="num">À commander</th><th class="num">Prix unit.</th><th class="num">Coût</th><th></th></tr></thead><tbody data-pg="fourn' + f.id + '|outils">' +
-          list.map(function (t) { var s2 = status(t), q = foTobuy(t); return '<tr><td style="white-space:nowrap" title="' + s2.txt + '"><span style="font-weight:700;color:' + ({ r: "var(--red)", y: "#b07d00", g: "var(--green)", n: "#8a8a86" })[s2.k] + '">' + s2.ic + '</span> <span style="font-size:.85em">' + ({ r: "Sous seuil", y: "Proche", g: "OK", n: "—" })[s2.k] + '</span></td><td><b>' + esc(t.ref) + '</b></td><td>' + esc(t.label) + '</td><td>' + esc(t.famille || "—") + '</td><td class="num">' + t.stock + '</td><td class="num">' + (t.seuil || "—") + '</td><td class="num">' + (q ? '<b>' + q + '</b>' : '<span class="muted">—</span>') + '</td><td class="num" style="white-space:nowrap">' + (t.price > 0 ? fmtEur(t.price) : '<span class="muted">—</span>') + '</td><td class="num" style="white-space:nowrap">' + (q && t.price > 0 ? fmtEur(q * t.price) : '<span class="muted">—</span>') + '</td>' +
+          list.map(function (t) { var s2 = status(t), q = foTobuy(t); return '<tr><td style="white-space:nowrap" title="' + s2.txt + '"><span style="font-weight:700;color:' + ({ r: "var(--red)", y: "#b86400", g: "var(--green)", n: "#8a8a86" })[s2.k] + '">' + s2.ic + '</span> <span style="font-size:.85em">' + ({ r: "Rupture", y: "Sous seuil", g: "OK", n: "—" })[s2.k] + '</span></td><td><b>' + esc(t.ref) + '</b></td><td>' + esc(t.label) + '</td><td>' + esc(t.famille || "—") + '</td><td class="num">' + t.stock + '</td><td class="num">' + (t.seuil || "—") + '</td><td class="num">' + (q ? '<b>' + q + '</b>' : '<span class="muted">—</span>') + '</td><td class="num" style="white-space:nowrap">' + (t.price > 0 ? fmtEur(t.price) : '<span class="muted">—</span>') + '</td><td class="num" style="white-space:nowrap">' + (q && t.price > 0 ? fmtEur(q * t.price) : '<span class="muted">—</span>') + '</td>' +
             '<td><button type="button" data-founas="' + esc(t.ref) + '" title="Retirer cet outil de ce fournisseur" aria-label="Retirer ' + esc(t.ref) + ' de ce fournisseur" style="background:none;border:0;cursor:pointer;font-size:18px;opacity:.6">✕</button></td></tr>'; }).join("") +
           '</tbody></table></div></div>';
       }
@@ -1006,7 +1005,7 @@ svg text { font-family: var(--font-body); }
     var ed = fo.edit ? fourn(fo.edit) : null;
     h += '<h2 style="margin:0 0 8px">' + (ed ? 'Modifier « ' + esc(ed.nom) + ' »' : 'Ajouter un fournisseur') + '</h2>' + foFields(fo.form || foEmpty(), !!ed);
     h += '<div class="box"><div class="tablewrap"><table><thead><tr><th>Fournisseur</th><th>Contact</th><th>Téléphone</th><th>E-mail</th><th class="num">Délai</th><th class="num">Outils</th><th class="num">Sous le seuil</th><th class="num">Budget à commander</th><th style="text-align:center">État</th><th></th></tr></thead><tbody>' +
-      (fl.length ? fl.map(function (x) { var st = foStats(x.id); return '<tr style="' + (x.actif ? '' : 'opacity:.55') + '"><td><a href="#fournisseurs" data-fofiche="' + x.id + '"><b>' + esc(x.nom) + '</b></a></td><td>' + esc(x.contact || "") + '</td><td style="white-space:nowrap">' + esc(x.telephone || "") + '</td><td>' + (x.email ? '<a href="mailto:' + esc(x.email) + '">' + esc(x.email) + '</a>' : '') + '</td><td class="num">' + (x.delai !== "" && x.delai !== null ? x.delai + " j" : '<span class="muted">—</span>') + '</td><td class="num">' + st.n + '</td><td class="num">' + (st.r ? '<b style="color:var(--red)">' + st.r + '</b>' : '<span class="muted">0</span>') + '</td><td class="num" style="white-space:nowrap">' + (st.budget > 0 ? fmtEur(st.budget) : '<span class="muted">—</span>') + '</td>' +
+      (fl.length ? fl.map(function (x) { var st = foStats(x.id); return '<tr style="' + (x.actif ? '' : 'opacity:.55') + '"><td><a href="#fournisseurs" data-fofiche="' + x.id + '"><b>' + esc(x.nom) + '</b></a></td><td>' + esc(x.contact || "") + '</td><td style="white-space:nowrap">' + esc(x.telephone || "") + '</td><td>' + (x.email ? '<a href="mailto:' + esc(x.email) + '">' + esc(x.email) + '</a>' : '') + '</td><td class="num">' + (x.delai !== "" && x.delai !== null ? x.delai + " j" : '<span class="muted">—</span>') + '</td><td class="num">' + st.n + '</td><td class="num">' + (st.r + st.y ? '<b style="color:' + (st.r ? "var(--red)" : "#b86400") + '">' + (st.r + st.y) + '</b>' : '<span class="muted">0</span>') + '</td><td class="num" style="white-space:nowrap">' + (st.budget > 0 ? fmtEur(st.budget) : '<span class="muted">—</span>') + '</td>' +
         '<td style="text-align:center"><span style="display:inline-block;white-space:nowrap;padding:2px 9px;border-radius:10px;font-size:.85em;font-weight:600;' + (x.actif ? 'background:#e3f3e3;color:#1f6b1f' : 'background:#ececec;color:#555') + '">' + (x.actif ? "Actif" : "En sommeil") + '</span></td>' +
         '<td style="white-space:nowrap"><button type="button" class="btn-undo" data-foedit="' + x.id + '">Modifier</button> <button type="button" class="btn-undo" data-fotoggle="' + x.id + '">' + (x.actif ? "En sommeil" : "Réactiver") + '</button>' + (st.n ? '' : ' <button type="button" class="btn-undo" data-fodel="' + x.id + '" style="color:var(--red)">Supprimer</button>') + '</td></tr>'; }).join("") : '<tr><td colspan="10" class="muted">Aucun fournisseur. Ajoutez-en un ci-dessus, puis rattachez-lui ses outils depuis sa fiche (ou par l\'import Excel, colonne « Fournisseur »).</td></tr>') +
       '</tbody></table></div></div><p class="muted" style="font-size:13.5px">Chaque outil peut avoir un <b>fournisseur principal</b> : on le rattache depuis la fiche du fournisseur (par référence ou par famille) ou par l\'import Excel (colonne « Fournisseur »). Budget à commander = (seuil mini − stock) × prix unitaire. Un fournisseur en sommeil garde ses outils ; un fournisseur ne peut être supprimé que s\'il n\'a plus d\'outil.</p>';
@@ -1572,7 +1571,7 @@ svg text { font-family: var(--font-body); }
   var ct = { q: "", fam: "", etat: "", sort: "ref", dir: 1 }, ctPending = null;
   function ctNorm(s) { return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""); }
   function vCat() {
-    var fams = {}, cnt = { r: 0, y: 0, g: 0, n: 0 }, col = { r: "var(--red)", y: "var(--yellow)", g: "var(--green)", n: "var(--grey)" };
+    var fams = {}, cnt = { r: 0, y: 0, g: 0, n: 0 }, col = { r: "var(--red)", y: "var(--orange)", g: "var(--green)", n: "var(--grey)" };
     S.tools.forEach(function (t) { var f = t.famille || "(sans famille)"; fams[f] = (fams[f] || 0) + 1; cnt[status(t).k]++; });
     var fk = Object.keys(fams).sort(function (a, b) { return (a === "(sans famille)") - (b === "(sans famille)") || a.localeCompare(b, "fr"); });
     function chip(grp, v, txt, n, on) { return '<button type="button" class="ct-chip' + (on ? " on" : "") + '" data-ctg="' + grp + '" data-v="' + esc(v) + '">' + txt + (n !== null ? '<span class="n">' + n + '</span>' : "") + '</button>'; }
@@ -1581,7 +1580,7 @@ svg text { font-family: var(--font-body); }
     h += '<p style="margin:12px 0"><input type="search" id="ctq" value="' + esc(ct.q) + '" placeholder="Rechercher un outil : référence, désignation, emplacement…" aria-label="Rechercher un outil" autocomplete="off" style="font:inherit;font-size:18px;height:48px;width:100%;max-width:720px;padding:0 14px;border:2px solid var(--navy);border-radius:10px;box-sizing:border-box"></p>';
     h += '<div class="row" style="justify-content:flex-start;gap:8px;margin-bottom:8px"><span class="muted" style="min-width:64px">Famille :</span>' + chip("fam", "", "Toutes", S.tools.length, ct.fam === "") + fk.map(function (f) { return chip("fam", f, esc(f), fams[f], ct.fam === f); }).join("") + '</div>';
     h += '<div class="row" style="justify-content:flex-start;gap:8px;margin-bottom:8px"><span class="muted" style="min-width:64px">État :</span>' + chip("etat", "", "Tous", S.tools.length, ct.etat === "") +
-      [["r", "▼ Sous le seuil"], ["y", "▲ Proche du seuil"], ["g", "✓ OK"], ["n", "– Pas de seuil"]].filter(function (e) { return e[0] !== "n" || cnt.n; }).map(function (e) { return chip("etat", e[0], '<i class="ct-dot" style="background:' + col[e[0]] + '"></i>' + e[1], cnt[e[0]], ct.etat === e[0]); }).join("") + '</div>';
+      [["r", "✕ Rupture"], ["y", "▼ Sous le seuil"], ["g", "✓ OK"], ["n", "– Pas de seuil"]].filter(function (e) { return e[0] !== "n" || cnt.n; }).map(function (e) { return chip("etat", e[0], '<i class="ct-dot" style="background:' + col[e[0]] + '"></i>' + e[1], cnt[e[0]], ct.etat === e[0]); }).join("") + '</div>';
     h += '<div class="muted" id="ctinfo" style="margin:6px 0 8px"></div>';
     var heads = [["ref", "Référence", ""], ["label", "Désignation", ""], ["famille", "Famille", ""], ["emplacement", "Emplacement", ""], ["stock", "Stock", "num"], [null, "Seuil mini", "num"], ["etat", "État", ""], [null, "Actions", ""]];
     h += '<div class="box"><div class="tablewrap"><table id="cttable"><thead><tr>' + heads.map(function (x) { return '<th class="' + x[2] + (x[0] ? " ctsort" + (ct.sort === x[0] ? (ct.dir === 1 ? " asc" : " desc") : "") : "") + '"' + (x[0] ? ' data-k="' + x[0] + '"' : "") + '>' + x[1] + '</th>'; }).join("") + '</tr></thead><tbody>';
