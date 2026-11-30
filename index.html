@@ -247,9 +247,18 @@ svg text { font-family: var(--font-body); }
   function isoFromMs(ms) { var d = new Date(ms); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 19); }
   function seedRuptures() {
     var now = Date.now();
-    return RUPT_SEED.map(function (r) {
+    var list = RUPT_SEED.map(function (r) {
       var st = now - r[1] * 86400000;
       return { ref: "OUT-" + r[0], start: isoFromMs(st), end: r[2] ? isoFromMs(st + r[2] * 3600000) : null, min: r[3], seuil: 4 };
+    });
+    return list.concat(zeroFrom(list));
+  }
+  // v1.27.1 : une rupture = stock à 0 (type « zero »), à côté des périodes « sous le seuil » (sans type, comme avant).
+  // Données fictives : une période sous le seuil descendue à 0 contient une rupture, sur ses derniers 70 %.
+  function zeroFrom(list) {
+    return list.filter(function (r) { return !r.type && r.end && r.min <= 0; }).map(function (r) {
+      var a = new Date(r.start).getTime(), b = new Date(r.end).getTime();
+      return { ref: r.ref, type: "zero", start: isoFromMs(a + (b - a) * 0.3), end: r.end, min: 0, seuil: r.seuil };
     });
   }
   function extraMoves() {
@@ -263,7 +272,7 @@ svg text { font-family: var(--font-body); }
     return {
       tools: INITIAL_TOOLS.map(function (t) { return { ref: "OUT-" + t[0], label: t[2], stock: t[1], seuil: 4, desired: 10, price: PRICES[t[0]] || 0, barcode: "", famille: (INFOS[t[0]] || ["", ""])[0], emplacement: (INFOS[t[0]] || ["", ""])[1] }; }),
       moves: INITIAL_MOVES.map(function (m) { return { t: m[0], ref: "OUT-" + m[1], qty: m[2], label: m[3], who: "admin" }; }).concat(extraMoves()).sort(function (a, b) { return a.t < b.t ? 1 : -1; }),
-      rup: seedRuptures(),                                 // périodes « sous le seuil » (end vide = en cours)
+      rup: seedRuptures(), rup0: true,                                 // périodes « sous le seuil » (end vide = en cours)
       status: {},                                          // suivi de réapprovisionnement : ref → { statut, note, t }
       of: { no: "", sens: 1, machine: "", lines: [] }      // liste en cours du « Scan par OF »
     };
@@ -274,6 +283,7 @@ svg text { font-family: var(--font-body); }
   if (!S || !S.tools) { S = fresh(); }
   if (!S.status) { S.status = {}; }
   if (!S.rup) { S.rup = []; }
+  if (!S.rup0) { S.rup = S.rup.concat(zeroFrom(S.rup)); S.rup0 = true; }
   S.tools.forEach(function (t) { if (t.price === undefined) { t.price = PRICES[t.ref.slice(-4)] || 0; } if (t.barcode === undefined) { t.barcode = ""; } if (t.famille === undefined) { t.famille = (INFOS[t.ref.slice(-4)] || ["", ""])[0]; t.emplacement = (INFOS[t.ref.slice(-4)] || ["", ""])[1]; } });   // états enregistrés avant l'ajout des prix
   if (!S.of) { S.of = { no: "", sens: 1, machine: "", lines: [] }; }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
@@ -366,13 +376,18 @@ svg text { font-family: var(--font-body); }
     Object.keys(S.status).forEach(function (ref) { var t = tool(ref); if (!t || t.seuil <= 0 || t.stock >= t.seuil) { delete S.status[ref]; } });
     syncRup();
   }
-  // Ouvre une période quand un outil passe sous son seuil, la ferme quand il remonte ; moins de 10 min = correction, supprimée
+  // Ouvre une période quand un outil passe sous la limite, la ferme quand il remonte ; moins de 10 min = correction, supprimée.
+  // Deux suivis (comme rmeca_sync_ruptures, v1.27.1) : sous le seuil (sans type) et rupture à 0 (type « zero »).
+  function isZero(r) { return r.type === "zero"; }
   function syncRup() {
+    [[false, function (t) { return t.seuil > 0 && t.stock < t.seuil; }], [true, function (t) { return t.seuil > 0 && t.stock <= 0; }]].forEach(function (k) { syncRupKind(k[0], k[1]); });
+  }
+  function syncRupKind(zero, isUnder) {
     var now = Date.now();
     S.tools.forEach(function (t) {
-      var under = t.seuil > 0 && t.stock < t.seuil, open = null;
-      S.rup.forEach(function (r) { if (r.ref === t.ref && !r.end) { open = r; } });
-      if (under && !open) { S.rup.push({ ref: t.ref, start: isoFromMs(now), end: null, min: t.stock, seuil: t.seuil }); }
+      var under = isUnder(t), open = null;
+      S.rup.forEach(function (r) { if (r.ref === t.ref && !r.end && isZero(r) === zero) { open = r; } });
+      if (under && !open) { var p = { ref: t.ref, start: isoFromMs(now), end: null, min: t.stock, seuil: t.seuil }; if (zero) { p.type = "zero"; } S.rup.push(p); }
       else if (under && open) { open.min = Math.min(open.min, t.stock); }
       else if (!under && open) {
         if (now - new Date(open.start).getTime() < 600000) { S.rup.splice(S.rup.indexOf(open), 1); } else { open.end = isoFromMs(now); }
@@ -386,7 +401,7 @@ svg text { font-family: var(--font-body); }
     return Math.floor(s / 86400) + " j " + Math.floor((s % 86400) / 3600) + " h";
   }
   function fmtEur(n) { return Number(n).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €"; }
-  function openSince(ref) { var o = null; S.rup.forEach(function (r) { if (r.ref === ref && !r.end) { o = r; } }); return o; }
+  function openSince(ref) { var o = null; S.rup.forEach(function (r) { if (r.ref === ref && !r.end && !isZero(r)) { o = r; } }); return o; }
   var ORDER = { r: 0, y: 1, g: 2, n: 3 };
   function sorted() { return S.tools.slice().sort(function (a, b) { return ORDER[status(a).k] - ORDER[status(b).k] || a.ref.localeCompare(b.ref); }); }
   function fmtDate(iso) { var d = new Date(iso); function p(n) { return (n < 10 ? "0" : "") + n; } return p(d.getDate()) + "/" + p(d.getMonth() + 1) + "/" + d.getFullYear() + " " + p(d.getHours()) + ":" + p(d.getMinutes()); }
@@ -433,8 +448,8 @@ svg text { font-family: var(--font-body); }
     // Répartition des outils par état et ruptures en cours (mêmes chiffres que les widgets de l'outil)
     var cnt = { r: 0, y: 0, g: 0, n: 0 };
     S.tools.forEach(function (t) { cnt[status(t).k]++; });
-    var open = S.rup.filter(function (r) { return !r.end; }).sort(function (x, y) { return new Date(x.start) - new Date(y.start); });
-    var lim = Date.now() - 90 * 86400000, done = S.rup.filter(function (r) { return r.end && new Date(r.end).getTime() >= lim; });
+    var open = S.rup.filter(function (r) { return isZero(r) && !r.end; }).sort(function (x, y) { return new Date(x.start) - new Date(y.start); });
+    var lim = Date.now() - 90 * 86400000, done = S.rup.filter(function (r) { return isZero(r) && r.end && new Date(r.end).getTime() >= lim; });
     var avg = done.length ? done.reduce(function (a, r) { return a + (new Date(r.end) - new Date(r.start)); }, 0) / done.length : 0;
 
     return '<h1>Accueil</h1>' +
@@ -443,7 +458,7 @@ svg text { font-family: var(--font-body); }
         '<div class="box"><div class="hd">Stock outils</div><div class="bd"><div class="shortcuts">' +
           '<a class="main" href="#scan"><b>Scanner</b><span>Entrée ou sortie d\'outils</span></a>' +
           '<a href="#seuils"><b>Tableau des seuils</b><span>Graphiques et détail</span></a>' +
-          '<a href="#ruptures"><b>Ruptures</b><span>Durée sous le seuil</span></a>' +
+          '<a href="#ruptures"><b>Ruptures</b><span>Durée à 0 (stock vide)</span></a>' +
           '<a href="#utilisation"><b>Utilisation</b><span>Plus et moins utilisés</span></a>' +
           '<a href="#etiquettes"><b>Étiquettes</b><span>Codes-barres des bacs</span></a>' +
           '<a href="#excel"><b>Excel</b><span>Importer / exporter</span></a>' +
@@ -462,7 +477,7 @@ svg text { font-family: var(--font-body); }
           '<div class="donutleg"><span><span class="pill r">✕ ' + cnt.r + '</span> Rupture</span><span><span class="pill y">▼ ' + cnt.y + '</span> Sous le seuil</span><span><span class="pill g">✓ ' + cnt.g + '</span> OK</span><span><span class="pill n">– ' + cnt.n + '</span> Pas de seuil</span></div></a></div></div>' +
         '<div class="box"><div class="hd">Date et heure</div><div class="bd" style="text-align:center;padding:14px 8px"><div id="clockh" style="font-size:44px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums">' + clockTxt().h + '</div><div id="clockd" style="font-size:16px;color:var(--muted);margin-top:4px">' + clockTxt().d + '</div></div></div>' +
         '<div class="box"><div class="hd">Ruptures en cours</div><div class="bd"><a href="#ruptures" class="tiles" style="text-decoration:none;color:inherit">' +
-          '<div class="tile"><b>' + (open.length ? '<span style="color:var(--red)">▼</span> ' : '<span style="color:var(--green)">✓</span> ') + open.length + '</b><span>outil(s) sous le seuil maintenant</span></div>' +
+          '<div class="tile"><b>' + (open.length ? '<span style="color:var(--red)">✕</span> ' : '<span style="color:var(--green)">✓</span> ') + open.length + '</b><span>outil(s) en rupture (stock 0)</span></div>' +
           '<div class="tile"><b>' + (open.length ? fmtDur(Date.now() - new Date(open[0].start).getTime()) : "—") + '</b><span>' + (open.length ? 'la plus longue : ' + esc(open[0].ref) : 'aucune rupture en cours') + '</span></div>' +
           '<div class="tile"><b>' + (done.length ? fmtDur(avg) : "—") + '</b><span>durée moyenne des ruptures terminées (90 j)' + (done.length ? ', ' + done.length + ' rupture(s)' : '') + '</span></div>' +
         '</a></div></div>' +
@@ -1057,7 +1072,7 @@ svg text { font-family: var(--font-body); }
   var rupPer = 90;
   function vRupt() {
     var now = Date.now(), sinceMs = rupPer > 0 ? now - rupPer * 86400000 : 0;
-    var rows = S.rup.map(function (r) {
+    var rows = S.rup.filter(isZero).map(function (r) {
       var a = new Date(r.start).getTime(), b = r.end ? new Date(r.end).getTime() : null, t = tool(r.ref);
       return { r: r, a: a, b: b, dur: (b || now) - a, t: t };
     }).filter(function (x) { return x.t; });
@@ -1071,21 +1086,21 @@ svg text { font-family: var(--font-body); }
     var h = '<h1>Durée des ruptures</h1><div class="row" style="justify-content:flex-start;margin-bottom:14px"><span class="muted">Ruptures terminées sur :</span>' +
       [[30, "30 jours"], [90, "90 jours"], [365, "1 an"], [0, "Tout"]].map(function (p) { return '<button type="button" class="btn-undo" data-rper="' + p[0] + '" style="font-weight:600;padding:8px 16px;border-width:2px;border-radius:10px;' + (p[0] === rupPer ? 'background:var(--navy);border-color:var(--navy);color:#fff' : '') + '">' + p[1] + '</button>'; }).join("") + '</div>';
     h += '<div class="tiles" style="margin-bottom:18px">' +
-      '<div class="tile"><b style="color:' + (ongoing.length ? "var(--red)" : "var(--green)") + '">' + ongoing.length + '</b><span>outil(s) sous le seuil maintenant</span></div>' +
+      '<div class="tile"><b style="color:' + (ongoing.length ? "var(--red)" : "var(--green)") + '">' + ongoing.length + '</b><span>outil(s) en rupture maintenant (stock 0)</span></div>' +
       '<div class="tile"><b>' + (maxOn ? fmtDur(maxOn) : "—") + '</b><span>rupture en cours la plus longue</span></div>' +
       '<div class="tile"><b>' + (done.length ? fmtDur(avg) : "—") + '</b><span>durée moyenne des ruptures terminées (' + done.length + ')</span></div>' +
       '<div class="tile"><b>' + (longest ? fmtDur(longest) : "—") + '</b><span>rupture terminée la plus longue</span></div></div>';
-    h += '<h2>Ruptures en cours</h2>' + (ongoing.length ? '<div class="box"><div class="tablewrap"><table><thead><tr><th>Outil</th><th>Sous le seuil depuis</th><th>Durée</th><th></th><th class="num">Stock / mini</th><th>Suivi du réapprovisionnement</th></tr></thead><tbody data-pg="rupt_encours|ruptures en cours">' +
+    h += '<h2>Ruptures en cours</h2>' + (ongoing.length ? '<div class="box"><div class="tablewrap"><table><thead><tr><th>Outil</th><th>À 0 depuis</th><th>Durée</th><th></th><th class="num">Stock / mini</th><th>Suivi du réapprovisionnement</th></tr></thead><tbody data-pg="rupt_encours|ruptures en cours">' +
       ongoing.map(function (x) { var st = S.status[x.r.ref]; return '<tr><td>' + esc(x.r.ref) + ' <span class="muted">' + esc(x.t.label) + '</span></td><td>' + fmtDate(x.r.start) + '</td><td><b>' + fmtDur(x.dur) + '</b></td><td><span style="display:block;height:8px;width:110px;border-radius:4px;background:#e6e9ee"><span style="display:block;height:8px;border-radius:4px;background:var(--red);width:' + Math.round(x.dur / maxOn * 100) + '%"></span></span></td><td class="num">' + x.t.stock + ' / ' + x.t.seuil + '</td><td>' + (st ? '<b>' + esc(st.statut) + '</b>' + (st.note ? ' <span class="muted">' + esc(st.note) + '</span>' : '') : '<span class="muted">— sans suivi —</span>') + '</td></tr>'; }).join("") +
-      '</tbody></table></div></div>' : '<p class="muted">Aucun outil sous son seuil.</p>');
-    h += '<h2>Ruptures terminées (outil réapprovisionné)</h2>' + (done.length ? '<div class="box"><div class="tablewrap"><table><thead><tr><th>Outil</th><th>Passé sous le seuil le</th><th>Réapprovisionné le</th><th class="num">Durée</th><th class="num">Stock le plus bas</th></tr></thead><tbody data-pg="rupt_finies|ruptures terminées">' +
-      done.map(function (x) { return '<tr><td>' + esc(x.r.ref) + ' <span class="muted">' + esc(x.t.label) + '</span></td><td>' + fmtDate(x.r.start) + '</td><td>' + fmtDate(x.r.end) + '</td><td class="num"><b>' + fmtDur(x.dur) + '</b></td><td class="num">' + (x.r.min <= 0 ? '<span style="color:var(--red);font-weight:600">0 (rupture totale)</span>' : x.r.min + ' / mini ' + x.r.seuil) + '</td></tr>'; }).join("") +
+      '</tbody></table></div></div>' : '<p class="muted">Aucun outil à 0 : bravo.</p>');
+    h += '<h2>Ruptures terminées (outil réapprovisionné)</h2>' + (done.length ? '<div class="box"><div class="tablewrap"><table><thead><tr><th>Outil</th><th>Tombé à 0 le</th><th>Réapprovisionné le</th><th class="num">Durée</th><th class="num">Seuil mini</th></tr></thead><tbody data-pg="rupt_finies|ruptures terminées">' +
+      done.map(function (x) { return '<tr><td>' + esc(x.r.ref) + ' <span class="muted">' + esc(x.t.label) + '</span></td><td>' + fmtDate(x.r.start) + '</td><td>' + fmtDate(x.r.end) + '</td><td class="num"><b>' + fmtDur(x.dur) + '</b></td><td class="num">' + x.r.seuil + '</td></tr>'; }).join("") +
       '</tbody></table></div></div>' : '<p class="muted">Aucune rupture terminée sur cette période.</p>');
     if (tl.length) {
-      h += '<h2>Par outil (temps total sous le seuil)</h2><div class="box"><div class="tablewrap"><table><thead><tr><th>Outil</th><th class="num">Nombre de ruptures</th><th class="num">Temps total</th><th class="num">Durée moyenne</th><th class="num">Plus longue</th></tr></thead><tbody data-pg="rupt_paroutil|outils">' +
+      h += '<h2>Par outil (temps total en rupture)</h2><div class="box"><div class="tablewrap"><table><thead><tr><th>Outil</th><th class="num">Nombre de ruptures</th><th class="num">Temps total</th><th class="num">Durée moyenne</th><th class="num">Plus longue</th></tr></thead><tbody data-pg="rupt_paroutil|outils">' +
         tl.map(function (o) { return '<tr><td>' + esc(o.ref) + ' <span class="muted">' + esc(o.label) + '</span></td><td class="num">' + o.n + '</td><td class="num"><b>' + fmtDur(o.total) + '</b></td><td class="num">' + fmtDur(o.total / o.n) + '</td><td class="num">' + fmtDur(o.max) + '</td></tr>'; }).join("") + '</tbody></table></div></div>';
     }
-    h += '<p class="muted" style="font-size:13.5px">Une rupture commence quand le stock d\'un outil passe <b>sous son seuil mini</b> et se termine quand il remonte au niveau du seuil ou au-dessus (réapprovisionnement). Une sortie annulée tout de suite (moins de 10 minutes) n\'est pas comptée comme une rupture.</p>';
+    h += '<p class="muted" style="font-size:13.5px">Une rupture commence quand le stock d\'un outil <b>tombe à 0</b> (plus aucune pièce) et se termine dès qu\'il remonte au-dessus de 0 (réapprovisionnement). Les outils seulement sous leur seuil mini (en orange) n\'y figurent pas : ils sont dans le tableau des seuils. Une sortie annulée tout de suite (moins de 10 minutes) n\'est pas comptée comme une rupture.</p>';
     return h;
   }
   function wireRupt() {
